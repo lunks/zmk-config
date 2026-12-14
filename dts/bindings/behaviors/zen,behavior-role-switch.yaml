@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: MIT
+
+description: >
+  Dual mode role switch (docs/dual-mode.md). Reboots the half that pressed it into the
+  other image: dongle mode (split peripheral) <-> standalone (split central).
+
+compatible: "zen,behavior-role-switch"
+
+include: zero_param.yaml

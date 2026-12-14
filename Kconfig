@@ -36,3 +36,32 @@ config ZEN_SPLIT_BLE_IDLE_TIMEOUT
     default 400
 
 endif # ZEN_SPLIT_BLE_IDLE_PARAMS
+
+DT_COMPAT_ZEN_BEHAVIOR_ROLE_SWITCH := zen,behavior-role-switch
+
+config ZEN_BEHAVIOR_ROLE_SWITCH
+        bool
+        default $(dt_compat_enabled,$(DT_COMPAT_ZEN_BEHAVIOR_ROLE_SWITCH))
+
+config ZEN_DUAL_MODE
+    bool "Dual mode: left half carries a central and a peripheral image (docs/dual-mode.md)"
+    depends on ZMK_SPLIT_BLE
+    help
+      Only for the two left-half slot builds (snippets zen-dual-p / zen-dual-c),
+      flashed together with the boot stub as one merged UF2.
+
+if ZEN_DUAL_MODE
+
+config ZEN_DUAL_REBOOT_DELAY_MS
+    int "Delay between the role key and the reboot, so the disconnect goes out"
+    default 200
+
+config ZEN_DUAL_FALLBACK_BOOT_MS
+    int "P image: switch to standalone if no dongle connects this long after boot"
+    default 5000
+
+config ZEN_DUAL_FALLBACK_DISCONNECT_MS
+    int "P image: switch to standalone if the dongle stays gone this long"
+    default 10000
+
+endif # ZEN_DUAL_MODE

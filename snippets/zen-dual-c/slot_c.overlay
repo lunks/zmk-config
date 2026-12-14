@@ -1,0 +1,20 @@
+/* Dual mode, slot C: left half as split central. Addresses: dual/layout.h */
+/delete-node/ &code_partition;
+/delete-node/ &storage_partition;
+
+&flash0 {
+    partitions {
+        code_partition: partition@83000 {
+            reg = <0x00083000 0x00069000>;
+        };
+        storage_partition: partition@ec000 {
+            reg = <0x000ec000 0x00004000>;
+        };
+    };
+};
+
+/ {
+    chosen {
+        zephyr,code-partition = &code_partition;
+    };
+};

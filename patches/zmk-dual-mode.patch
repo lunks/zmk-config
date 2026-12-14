@@ -1,0 +1,254 @@
+diff --git a/app/src/split/bluetooth/Kconfig b/app/src/split/bluetooth/Kconfig
+index 9bef7bf..546658a 100644
+--- a/app/src/split/bluetooth/Kconfig
++++ b/app/src/split/bluetooth/Kconfig
+@@ -30,6 +30,14 @@ if ZMK_SPLIT_ROLE_CENTRAL
+ config ZMK_SPLIT_BLE_CENTRAL_PERIPHERALS
+     int "Number of peripherals that will connect to the central."
+ 
++config ZMK_SPLIT_BLE_CENTRAL_HOLD_ON_LEAVE
++    bool "Release the other halves when one leaves with REMOTE_POWER_OFF"
++    help
++      For a dongle whose left half can also be the central (dual mode). That half
++      disconnects with REMOTE_POWER_OFF before rebooting as a central; the dongle then
++      drops the other halves and ignores them until that half reconnects, so the half
++      can take them over. Persisted across dongle reboots.
++
+ menuconfig ZMK_SPLIT_BLE_CENTRAL_BATTERY_LEVEL_FETCHING
+     bool "Fetch Peripheral Battery Level Info"
+     help
+@@ -86,6 +94,19 @@ config ZMK_SPLIT_BLE_PERIPHERAL_PRIORITY
+     int "BLE split peripheral notify thread priority"
+     default 5
+ 
++config ZMK_SPLIT_BLE_PERIPHERAL_MULTI_CENTRAL
++    bool "Peripheral accepts any of its bonded centrals (e.g. a half or a dongle)"
++    select BT_FILTER_ACCEPT_LIST
++    help
++      Undirected advertising instead of directed: open while bond slots are free, then
++      limited to the bonded centrals by the filter accept list. Set BT_MAX_PAIRED to the
++      number of centrals (2 for half + dongle). BT_MAX_CONN stays 1: one central at a time.
++
++config ZMK_SPLIT_BLE_PERIPHERAL_FAST_ADV_MS
++    int "Fast advertising duration before the slow interval (multi central)"
++    default 30000
++    depends on ZMK_SPLIT_BLE_PERIPHERAL_MULTI_CENTRAL
++
+ config ZMK_SPLIT_BLE_PERIPHERAL_POSITION_QUEUE_SIZE
+     int "Max number of key position state events to queue to send to the central"
+     default 10
+diff --git a/app/src/split/bluetooth/central.c b/app/src/split/bluetooth/central.c
+index b4b61ce..99d87fd 100644
+--- a/app/src/split/bluetooth/central.c
++++ b/app/src/split/bluetooth/central.c
+@@ -794,9 +794,46 @@ static int stop_scanning(void) {
+     return 0;
+ }
+ 
++#if IS_ENABLED(CONFIG_ZMK_SPLIT_BLE_CENTRAL_HOLD_ON_LEAVE)
++/*
++ * A half that disconnects with REMOTE_POWER_OFF is leaving to be the central itself
++ * (dual mode). Release the other halves and leave them alone until that half comes
++ * back, so it can take them. Persisted: survives a dongle reboot/replug.
++ */
++static bt_addr_le_t hold_addr;
++static bool hold_active;
++
++static void hold_save(void) {
++#if IS_ENABLED(CONFIG_SETTINGS)
++    if (hold_active) {
++        settings_save_one("ble_central/hold", &hold_addr, sizeof(hold_addr));
++    } else {
++        settings_delete("ble_central/hold");
++    }
++#endif
++}
++
++static void hold_release_other(struct bt_conn *conn, void *data) {
++    struct bt_conn_info info;
++
++    if (conn != (struct bt_conn *)data && bt_conn_get_info(conn, &info) == 0 &&
++        info.role == BT_CONN_ROLE_CENTRAL && info.state == BT_CONN_STATE_CONNECTED &&
++        peripheral_slot_index_for_conn(conn) >= 0) {
++        bt_conn_disconnect(conn, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
++    }
++}
++#endif // IS_ENABLED(CONFIG_ZMK_SPLIT_BLE_CENTRAL_HOLD_ON_LEAVE)
++
+ static bool split_central_eir_found(const bt_addr_le_t *addr) {
+     LOG_DBG("Found the split service");
+ 
++#if IS_ENABLED(CONFIG_ZMK_SPLIT_BLE_CENTRAL_HOLD_ON_LEAVE)
++    if (hold_active && bt_addr_le_cmp(addr, &hold_addr) != 0) {
++        LOG_DBG("Hold: waiting for the half that left first");
++        return false;
++    }
++#endif
++
+     // Reserve peripheral slot. Once the central has bonded to its peripherals,
+     // the peripheral MAC addresses will be validated internally and the slot
+     // reservation will fail if there is a mismatch.
+@@ -943,6 +980,14 @@ static void split_central_connected(struct bt_conn *conn, uint8_t conn_err) {
+ 
+     LOG_DBG("Connected: %s", addr);
+ 
++#if IS_ENABLED(CONFIG_ZMK_SPLIT_BLE_CENTRAL_HOLD_ON_LEAVE)
++    if (hold_active && bt_addr_le_cmp(bt_conn_get_dst(conn), &hold_addr) == 0) {
++        LOG_INF("Hold: the half that left is back, accepting the others again");
++        hold_active = false;
++        hold_save();
++    }
++#endif
++
+     confirm_peripheral_slot_conn(conn);
+     split_central_process_connection(conn);
+     k_work_submit(&notify_status_work);
+@@ -956,6 +1001,18 @@ static void split_central_disconnected(struct bt_conn *conn, uint8_t reason) {
+ 
+     LOG_DBG("Disconnected: %s (reason %d)", addr, reason);
+ 
++#if IS_ENABLED(CONFIG_ZMK_SPLIT_BLE_CENTRAL_HOLD_ON_LEAVE)
++    struct bt_conn_info hold_info;
++    if (reason == BT_HCI_ERR_REMOTE_POWER_OFF && peripheral_slot_index_for_conn(conn) >= 0 &&
++        bt_conn_get_info(conn, &hold_info) == 0 && hold_info.role == BT_CONN_ROLE_CENTRAL) {
++        LOG_INF("Hold: %s left to be the central, releasing the other halves", addr);
++        bt_addr_le_copy(&hold_addr, bt_conn_get_dst(conn));
++        hold_active = true;
++        hold_save();
++        bt_conn_foreach(BT_CONN_TYPE_LE, hold_release_other, conn);
++    }
++#endif
++
+ #if IS_ENABLED(CONFIG_ZMK_SPLIT_BLE_CENTRAL_BATTERY_LEVEL_FETCHING)
+     struct peripheral_event_wrapper ev = {
+         .source = peripheral_slot_index_for_conn(conn),
+@@ -1133,6 +1190,14 @@ static bool settings_loaded = false;
+ 
+ static int central_ble_handle_set(const char *name, size_t len, settings_read_cb read_cb,
+                                   void *cb_arg) {
++#if IS_ENABLED(CONFIG_ZMK_SPLIT_BLE_CENTRAL_HOLD_ON_LEAVE)
++    const char *next;
++    if (settings_name_steq(name, "hold", &next) && !next && len == sizeof(hold_addr)) {
++        int err = read_cb(cb_arg, &hold_addr, sizeof(hold_addr));
++        hold_active = err == sizeof(hold_addr);
++        return err < 0 ? err : 0;
++    }
++#endif
+     return 0;
+ }
+ 
+diff --git a/app/src/split/bluetooth/peripheral.c b/app/src/split/bluetooth/peripheral.c
+index 0d3ad2d..566f899 100644
+--- a/app/src/split/bluetooth/peripheral.c
++++ b/app/src/split/bluetooth/peripheral.c
+@@ -48,6 +48,57 @@ static bool is_connected = false;
+ 
+ static bool is_bonded = false;
+ 
++#if IS_ENABLED(CONFIG_ZMK_SPLIT_BLE_PERIPHERAL_MULTI_CENTRAL)
++/*
++ * More than one central (e.g. the left half and a dongle, one at a time). Directed
++ * advertising only reaches one address, so:
++ *  - fewer bonds than BT_MAX_PAIRED: open undirected advertising (a new central can pair)
++ *  - all bond slots used: undirected advertising, connections limited to the bonded
++ *    centrals by the filter accept list
++ */
++struct bond_list {
++    bt_addr_le_t addrs[CONFIG_BT_MAX_PAIRED];
++    size_t count;
++};
++
++static void collect_bond(const struct bt_bond_info *info, void *user_data) {
++    struct bond_list *list = (struct bond_list *)user_data;
++
++    if (list->count < ARRAY_SIZE(list->addrs)) {
++        bt_addr_le_copy(&list->addrs[list->count++], &info->addr);
++    }
++}
++
++static int start_advertising(bool low_duty) {
++    struct bond_list bonds = {0};
++    uint32_t options = BT_LE_ADV_OPT_CONN;
++
++    bt_foreach_bond(BT_ID_DEFAULT, collect_bond, &bonds);
++    is_bonded = bonds.count > 0;
++
++    if (bonds.count >= CONFIG_BT_MAX_PAIRED) {
++        int err = bt_le_filter_accept_list_clear();
++
++        for (size_t i = 0; err == 0 && i < bonds.count; i++) {
++            err = bt_le_filter_accept_list_add(&bonds.addrs[i]);
++        }
++        if (err) {
++            LOG_ERR("Failed to set the filter accept list (%d)", err);
++            return err;
++        }
++        options |= BT_LE_ADV_OPT_FILTER_CONN;
++    }
++
++    struct bt_le_adv_param param = BT_LE_ADV_PARAM_INIT(options, BT_GAP_ADV_FAST_INT_MIN_2,
++                                                         BT_GAP_ADV_FAST_INT_MAX_2, NULL);
++    if (low_duty) {
++        param.interval_min = BT_GAP_ADV_SLOW_INT_MIN;
++        param.interval_max = BT_GAP_ADV_SLOW_INT_MAX;
++    }
++
++    return bt_le_adv_start(&param, zmk_ble_ad, ARRAY_SIZE(zmk_ble_ad), NULL, 0);
++}
++#else
+ static void each_bond(const struct bt_bond_info *info, void *user_data) {
+     bt_addr_le_t *addr = (bt_addr_le_t *)user_data;
+ 
+@@ -71,15 +122,39 @@ static int start_advertising(bool low_duty) {
+         return bt_le_adv_start(BT_LE_ADV_CONN_FAST_2, zmk_ble_ad, ARRAY_SIZE(zmk_ble_ad), NULL, 0);
+     }
+ };
++#endif // IS_ENABLED(CONFIG_ZMK_SPLIT_BLE_PERIPHERAL_MULTI_CENTRAL)
+ 
+ static bool low_duty_advertising = false;
+ static bool enabled = false;
+ 
++#if IS_ENABLED(CONFIG_ZMK_SPLIT_BLE_PERIPHERAL_MULTI_CENTRAL)
++/* Undirected advertising never times out on its own: drop to the slow interval later */
++static void slow_advertising_cb(struct k_work *work) {
++    if (!enabled || is_connected) {
++        return;
++    }
++    bt_le_adv_stop();
++    low_duty_advertising = true;
++    const int err = start_advertising(true);
++    if (err < 0) {
++        LOG_ERR("Failed to start slow advertising (%d)", err);
++    }
++}
++
++K_WORK_DELAYABLE_DEFINE(slow_advertising_work, slow_advertising_cb);
++#endif
++
+ static void advertising_cb(struct k_work *work) {
+     const int err = start_advertising(low_duty_advertising);
+     if (err < 0) {
+         LOG_ERR("Failed to start advertising (%d)", err);
+     }
++#if IS_ENABLED(CONFIG_ZMK_SPLIT_BLE_PERIPHERAL_MULTI_CENTRAL)
++    else if (!low_duty_advertising) {
++        k_work_reschedule(&slow_advertising_work,
++                          K_MSEC(CONFIG_ZMK_SPLIT_BLE_PERIPHERAL_FAST_ADV_MS));
++    }
++#endif
+ }
+ 
+ K_WORK_DEFINE(advertising_work, advertising_cb);
+@@ -87,6 +162,12 @@ K_WORK_DEFINE(advertising_work, advertising_cb);
+ static void connected(struct bt_conn *conn, uint8_t err) {
+     is_connected = (err == 0);
+ 
++#if IS_ENABLED(CONFIG_ZMK_SPLIT_BLE_PERIPHERAL_MULTI_CENTRAL)
++    if (is_connected) {
++        k_work_cancel_delayable(&slow_advertising_work);
++    }
++#endif
++
+     raise_zmk_split_peripheral_status_changed(
+         (struct zmk_split_peripheral_status_changed){.connected = is_connected});
+ 

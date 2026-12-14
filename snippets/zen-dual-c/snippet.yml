@@ -1,0 +1,4 @@
+name: zen-dual-c
+append:
+  EXTRA_DTC_OVERLAY_FILE: slot_c.overlay
+  EXTRA_CONF_FILE: dual.conf

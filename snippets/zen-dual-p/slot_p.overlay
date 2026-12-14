@@ -1,0 +1,20 @@
+/* Dual mode, slot P: left half as split peripheral. Addresses: dual/layout.h */
+/delete-node/ &code_partition;
+/delete-node/ &storage_partition;
+
+&flash0 {
+    partitions {
+        code_partition: partition@27000 {
+            reg = <0x00027000 0x0005c000>;
+        };
+        storage_partition: partition@f0000 {
+            reg = <0x000f0000 0x00004000>;
+        };
+    };
+};
+
+/ {
+    chosen {
+        zephyr,code-partition = &code_partition;
+    };
+};

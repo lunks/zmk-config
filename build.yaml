@@ -59,3 +59,22 @@ include:
     shield: zen_dongle
     artifact-name: zen_dongle_idle_exp
     cmake-args: -DCONFIG_ZEN_SPLIT_BLE_IDLE_PARAMS=y
+
+  # --- Dual mode (docs/dual-mode.md): left half carries both roles, merged with the boot stub ---
+  # Flash zen_left_dual.uf2 (made by the merge job), not these two
+  - board: corneish_zen_left//zmk
+    snippet: zen-dual-p
+    artifact-name: zen_left_dual_slot_p
+    cmake-args: -DCONFIG_ZMK_SPLIT=y -DCONFIG_ZMK_SPLIT_ROLE_CENTRAL=n -DCONFIG_CUSTOM_WIDGET_OUTPUT_STATUS=n -DCONFIG_CUSTOM_WIDGET_LAYER_STATUS=n -DCONFIG_CUSTOM_WIDGET_PERIPHERAL_STATUS=y -DCONFIG_BT_CTLR_PHY_2M=y
+  - board: corneish_zen_left//zmk
+    snippet: zen-dual-c
+    artifact-name: zen_left_dual_slot_c
+    cmake-args: -DCONFIG_ZEN_SPLIT_AUTO_UNPAIR_ON_KEY_MISMATCH=y -DCONFIG_ZMK_SPLIT_BLE_PREF_LATENCY=99
+  # Right half and dongle for dual mode: need the ZMK patch in patches/zmk-dual-mode.patch
+  - board: corneish_zen_right//zmk
+    artifact-name: zen_right_dual
+    cmake-args: -DCONFIG_BT_CTLR_PHY_2M=y -DCONFIG_ZMK_SPLIT_BLE_PERIPHERAL_MULTI_CENTRAL=y -DCONFIG_BT_MAX_PAIRED=2
+  - board: nice_nano//zmk
+    shield: zen_dongle
+    artifact-name: zen_dongle_dual
+    cmake-args: -DCONFIG_ZMK_SPLIT_BLE_CENTRAL_HOLD_ON_LEAVE=y

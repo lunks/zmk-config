@@ -15,6 +15,16 @@ ZMK_BEHAVIOR(swapper, tri_state,
     ignored-key-positions = <LM4>;
 )
 
+/ {
+    behaviors {
+        // Dual mode: dongle mode <-> standalone (docs/dual-mode.md); left half only
+        role: role {
+            compatible = "zen,behavior-role-switch";
+            #binding-cells = <0>;
+        };
+    };
+};
+
 ZMK_BEHAVIOR(nav, hold_tap,
   flavor = "hold-preferred";
   tapping-term-ms = <100>;
@@ -70,7 +80,7 @@ ZMK_LAYER(numpad,
      // ╭─────────────┬─────────────┬─────────────┬─────────────┬─────────────┬─────────────╮   ╭─────────────┬─────────────┬─────────────┬─────────────┬─────────────┬─────────────╮
         &trans        &bt BT_PRV    &bt BT_NXT    &bt BT_CLR    &trans        &trans            &kp N7        &kp N8        &kp N9        &kp LPAR      &kp RPAR      &trans         
      // ├─────────────┼─────────────┼─────────────┼─────────────┼─────────────┼─────────────┤   ├─────────────┼─────────────┼─────────────┼─────────────┼─────────────┼─────────────┤
-        &trans        &out OUT_USB  &out OUT_BLE  &out OUT_TOG  &trans        &trans            &kp N4        &kp N5        &kp N6        &trans        &trans        &trans         
+        &trans        &out OUT_USB  &out OUT_BLE  &out OUT_TOG  &role         &trans            &kp N4        &kp N5        &kp N6        &trans        &trans        &trans         
      // ├─────────────┼─────────────┼─────────────┼─────────────┼─────────────┼─────────────┤   ├─────────────┼─────────────┼─────────────┼─────────────┼─────────────┼─────────────┤
         &bootloader   &trans        &trans        &trans        &trans        &trans            &kp N1        &kp N2        &kp N3        &trans        &trans        &bootloader         
      // ╰─────────────┼─────────────┼─────────────┼─────────────┼─────────────┼─────────────┤   ├─────────────┼─────────────┼─────────────┼─────────────┼─────────────┼─────────────┤
