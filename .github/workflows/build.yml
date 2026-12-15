@@ -4,3 +4,28 @@ on: [push, pull_request, workflow_dispatch]
 jobs:
   build:
     uses: zmkfirmware/zmk/.github/workflows/build-user-config.yml@4dd95d7840eb3d5a3f59bb29fbf1ab054715ef85
+
+  # Left half dual mode: boot stub + slot P + slot C in one UF2 (docs/dual-mode.md).
+  dual:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: firmware
+          path: firmware
+      - name: Build boot stub
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq gcc-arm-none-eabi
+          bootstub/build.sh bootstub/out
+      - name: Merge left half UF2
+        run: |
+          mkdir -p dual
+          python3 -I scripts/merge-uf2.py dual/zen_left_dual.uf2 bootstub/out/stub.bin \
+            firmware/zen_left_dual_slot_p.uf2 firmware/zen_left_dual_slot_c.uf2
+          cp firmware/zen_right_dual.uf2 firmware/zen_dongle_dual.uf2 dual/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dual
+          path: dual

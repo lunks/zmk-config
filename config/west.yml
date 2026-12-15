@@ -4,11 +4,14 @@ manifest:
       url-base: https://github.com/zmkfirmware
     - name: urob
       url-base: https://github.com/urob
+    - name: lunks
+      url-base: https://github.com/lunks
   projects:
-    # Pinned to a main commit: v0.3 predates Zephyr 4.1 / HWMv2 Zen boards.
+    # Fork branch zen-dual-mode = upstream main 4dd95d7 (v0.3 predates Zephyr 4.1 /
+    # HWMv2 Zen boards) + patches/zmk-dual-mode.patch. Patch is Kconfig-gated, off by default.
     - name: zmk
-      remote: zmkfirmware
-      revision: 4dd95d7840eb3d5a3f59bb29fbf1ab054715ef85
+      remote: lunks
+      revision: cfca0218cd71b11b90a9c429e08e025d86698589
       import: app/west.yml
     - name: zmk-helpers
       remote: urob
