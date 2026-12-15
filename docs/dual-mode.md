@@ -63,13 +63,25 @@ No automatic standalone → dongle yet (idea: dongle beacon + scan on wake from 
 
 ## Build
 
-Local: `scripts/build-dual-local.sh` (workspace `~/code/zmk-workspace`, patch applied to its `zmk/`) → `~/code/zmk-workspace/out/dual/{zen_left_dual,zen_right_dual,zen_dongle_dual}.uf2`. CI: needs `config/west.yml` pointed at a ZMK fork carrying the patch, plus a merge job (not done).
+- CI: `config/west.yml` pins ZMK to `lunks/zmk` branch `zen-dual-mode` (upstream 4dd95d7 + `patches/zmk-dual-mode.patch`). The `dual` job in `.github/workflows/build.yml` merges the left UF2 → artifact `dual/{zen_left_dual,zen_right_dual,zen_dongle_dual}.uf2`
+- Local: `scripts/build-dual-local.sh` (workspace `~/code/zmk-workspace`) → `~/code/zmk-workspace/out/dual/`
+- Changing the patch: commit on the fork branch, regenerate `patches/zmk-dual-mode.patch`, bump the sha in `west.yml`
 
-## First flash (all three boards)
+## Step 1: halves only (dongle off)
 
-1. `settings_reset` on all three (old bonds are for the old layout)
-2. Right: `zen_right_dual`. Dongle: `zen_dongle_dual`. Left: `zen_left_dual.uf2` (merged)
-3. Pairing order: power the dongle + both halves → slot P pairs with the dongle, right pairs with the dongle. Then `&role` → slot C pairs with the right half (its 2nd bond) and with hosts as today
+Standalone keeps working as today; tests the stub, merged UF2 and fallback.
+
+1. `settings_reset_zen_left` and `settings_reset_zen_right` (left reset erases 0xec000–0xf4000 = both slot storages)
+2. Right: `zen_right_dual`. Left: `zen_left_dual.uf2`
+3. Left boots slot P, no dongle → after 5 s reboots into slot C → pairs with the right half and hosts (re-pair hosts: new storage)
+4. Cold power-on (switch off/on) repeats the 5 s detour; soft reboot and sleep wake should go straight to C (GPREGRET2)
+5. Back out: reset both, flash the old `corneish_zen_left` / `_right` builds
+
+## Step 2: add the dongle
+
+1. `settings_reset_nice_nano` on the dongle, then `zen_dongle_dual`
+2. `&role` on the left → slot P pairs with the dongle; right pairs with the dongle (its 2nd bond)
+3. `&role` again → back to C with the right half and hosts
 
 ## To verify on hardware
 
